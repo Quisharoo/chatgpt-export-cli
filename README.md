@@ -76,6 +76,9 @@ Answer here.
 
 ## Development
 
+The tests use synthetic conversations. To check a real import failure without sharing your chat history, run the suite below with `-k empty_export_root`. The test writes a JSON export with a blank root message, runs the CLI and reads the resulting note to check both turns survived in order.
+
 ```bash
+python3 -m pip install pytest
 PYTHONPATH=src python3 -m pytest -q
 ```

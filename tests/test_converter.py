@@ -130,3 +130,19 @@ def test_cli_reports_version(capsys):
         assert exc.code == 0
     captured = capsys.readouterr()
     assert "0.1.1" in captured.out
+
+
+def test_cli_preserves_first_turn_after_empty_export_root(tmp_path):
+    conversation = sample_conversation()
+    conversation["mapping"]["msg_001"]["parent"] = "root"
+    conversation["mapping"] = {
+        "root": {"parent": None, "message": None, "children": ["msg_001"]},
+        **conversation["mapping"],
+    }
+    source = tmp_path / "conversations.json"
+    source.write_text(json.dumps([conversation]), encoding="utf-8")
+    output = tmp_path / "notes"
+    assert main([str(source), "--output", str(output)]) == 0
+    note, = output.glob("*.md")
+    text = note.read_text(encoding="utf-8")
+    assert text.index("Python best practices?") < text.index("Follow PEP 8")

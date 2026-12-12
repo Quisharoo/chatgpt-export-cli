@@ -183,10 +183,10 @@ def write_markdown_files(results: Dict, output_dir: Path) -> List[Path]:
 
 def _find_root_message(mapping: Dict) -> Optional[str]:
     for message_id, node in mapping.items():
-        if node.get("parent") is None and node.get("message"):
+        if node.get("parent") is None and (node.get("message") or node.get("children")):
             return message_id
     for message_id, node in mapping.items():
-        if node.get("message", {}).get("content"):
+        if (node.get("message") or {}).get("content"):
             return message_id
     return None
 
