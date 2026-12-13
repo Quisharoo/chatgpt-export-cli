@@ -54,6 +54,10 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         parser.exit(1, f"Error: {exc}\n")
 
+    for failure in results["failures"]:
+        label = failure["conversation_id"] or "(no id)"
+        print(f"Failed {label}: {failure['error']}", file=sys.stderr)
+
     print(f"Processed: {results['processed']}")
     print(f"Skipped: {results['skipped']}")
     print(f"Errors: {results['errors']}")
