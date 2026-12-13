@@ -3,6 +3,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from chatgpt_export_cli_converter import __version__
 from chatgpt_export_cli_converter.cli import main
 from chatgpt_export_cli_converter.core import (
     convert_conversation_to_markdown,
@@ -123,13 +124,27 @@ def test_cli_skips_existing_output_ids():
         assert len(files) == 1
 
 
+def test_citation_artifacts_are_removed_from_notes():
+    conversation = sample_conversation()
+    conversation["title"] = "Sources\ue200"
+    conversation["mapping"]["msg_002"]["message"]["content"]["parts"] = [
+        "Follow PEP 8.\ue200cite\ue202turn0search3\ue201 Write tests turn1news2."
+    ]
+    markdown = convert_conversation_to_markdown(conversation)
+    assert "Follow PEP 8. Write tests" in markdown
+    assert "turn0search3" not in markdown
+    assert "turn1news2" not in markdown
+    assert "cite" not in markdown
+    assert not any("\ue000" <= char <= "\uf8ff" for char in markdown)
+
+
 def test_cli_reports_version(capsys):
     try:
         main(["--version"])
     except SystemExit as exc:
         assert exc.code == 0
     captured = capsys.readouterr()
-    assert "0.1.1" in captured.out
+    assert __version__ in captured.out
 
 
 def test_cli_preserves_first_turn_after_empty_export_root(tmp_path):

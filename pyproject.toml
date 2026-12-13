@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chatgpt-export-cli-converter"
-version = "0.1.1"
+dynamic = ["version"]
 description = "Convert ChatGPT exports into local Markdown files"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -17,6 +17,9 @@ chatgpt-export = "chatgpt_export_cli_converter.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
+
+[tool.setuptools.dynamic]
+version = { attr = "chatgpt_export_cli_converter.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
