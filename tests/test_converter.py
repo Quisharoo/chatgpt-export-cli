@@ -161,3 +161,100 @@ def test_cli_preserves_first_turn_after_empty_export_root(tmp_path):
     note, = output.glob("*.md")
     text = note.read_text(encoding="utf-8")
     assert text.index("Python best practices?") < text.index("Follow PEP 8")
+
+
+def branched_conversation():
+    """A conversation whose last assistant reply was regenerated."""
+    conversation = sample_conversation()
+    conversation["mapping"]["msg_001"]["children"] = ["msg_002", "msg_003"]
+    conversation["mapping"]["msg_003"] = {
+        "message": {
+            "author": {"role": "assistant"},
+            "content": {"parts": ["Regenerated: use type hints too."]},
+        },
+        "children": [],
+        "parent": "msg_001",
+    }
+    conversation["current_node"] = "msg_003"
+    return conversation
+
+
+def test_export_follows_the_branch_the_user_ended_on():
+    markdown = convert_conversation_to_markdown(branched_conversation())
+    assert "Regenerated: use type hints too." in markdown
+    assert "Follow PEP 8 and write tests." not in markdown
+    assert markdown.index("Python best practices?") < markdown.index("Regenerated")
+
+
+def test_export_without_current_node_falls_back_to_first_branch():
+    conversation = branched_conversation()
+    del conversation["current_node"]
+    messages = extract_messages(conversation["mapping"])
+    assert [m["content"] for m in messages] == [
+        "What are Python best practices?",
+        "Follow PEP 8 and write tests.",
+    ]
+
+
+def test_null_create_time_and_title_are_written_cleanly():
+    conversation = sample_conversation()
+    conversation["create_time"] = None
+    conversation["title"] = None
+    markdown = convert_conversation_to_markdown(conversation)
+    assert 'title: "Untitled Conversation"' in markdown
+    assert "# Untitled Conversation" in markdown
+    assert 'created: ""' in markdown
+    assert "None" not in markdown
+    assert generate_filename(conversation) == "[test_conv_001] Untitled Conversation.md"
+
+    dated = sample_conversation()
+    dated["id"] = "dated"
+    results = process_conversations([conversation, dated])
+    assert results["processed"] == 2
+    assert results["errors"] == 0
+
+
+def test_one_bad_conversation_is_counted_and_the_rest_written(tmp_path, capsys):
+    bad = sample_conversation()
+    bad["id"] = "bad_conv"
+    bad["create_time"] = "not a time"
+    bad["mapping"]["msg_001"]["message"]["author"] = "user"  # not a dict
+    source = tmp_path / "conversations.json"
+    source.write_text(json.dumps([bad, sample_conversation()]), encoding="utf-8")
+    output = tmp_path / "notes"
+
+    assert main([str(source), "--output", str(output)]) == 0
+
+    note, = output.glob("*.md")
+    assert "test_conv_001" in note.name
+    captured = capsys.readouterr()
+    assert "Processed: 1" in captured.out
+    assert "Errors: 1" in captured.out
+    assert "bad_conv" in captured.err
+
+
+def test_real_citation_shapes_are_removed_once():
+    conversation = sample_conversation()
+    conversation["title"] = "Newsciteturn0news1 roundup"
+    conversation["mapping"]["msg_002"]["message"]["content"]["parts"] = [
+        "Rates rose.citeturn0search3turn0news5\n"
+        "navlistRecent coverageturn0news1,turn0news2\n"
+        "Plain ref turn2search4. End."
+    ]
+    markdown = convert_conversation_to_markdown(conversation)
+    assert 'title: "News roundup"' in markdown
+    assert "# News roundup" in markdown
+    assert "Rates rose.\n" in markdown
+    assert "Recent coverage" not in markdown
+    assert "Plain ref  End." in markdown
+    assert "turn" not in markdown
+    assert not any("" <= char <= "" for char in markdown)
+
+
+def test_the_word_cite_in_prose_is_kept():
+    conversation = sample_conversation()
+    conversation["mapping"]["msg_002"]["message"]["content"]["parts"] = [
+        "Always cite your sources.citeturn0search3 Done."
+    ]
+    markdown = convert_conversation_to_markdown(conversation)
+    assert "Always cite your sources. Done." in markdown

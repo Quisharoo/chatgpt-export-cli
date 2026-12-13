@@ -51,7 +51,9 @@ Nothing leaves your machine. Broken inline citation markers from the export are 
 
 The output folder is the only state. Every filename starts with the conversation id, so a rerun reads the ids already in the folder and skips them. You can export again later and only new conversations are written; notes you have edited are never overwritten.
 
-Each conversation is a tree of messages in the export. The tool starts at the root and follows the first child at each step, so for a conversation with edited or regenerated replies you get the first branch.
+Each conversation is a tree of messages in the export: editing a prompt or regenerating a reply starts a new branch. The tool exports the branch you ended on, by walking back from the export's `current_node`. If an export has no `current_node`, it follows the first child from the root.
+
+A conversation that can't be converted is skipped and named on stderr; the rest are still written, and the run ends with a count under `Errors`. A missing title becomes `Untitled Conversation` and a missing date leaves `created` empty.
 
 ## develop
 

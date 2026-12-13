@@ -10,66 +10,85 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set
 
 
-def extract_messages(mapping: Optional[Dict]) -> List[Dict[str, str]]:
-    """Flatten the primary message chain from a ChatGPT export mapping."""
+def extract_messages(mapping: Optional[Dict], current_node: Optional[str] = None) -> List[Dict[str, str]]:
+    """Flatten the message chain the user ended on from a ChatGPT export mapping.
+
+    The export stores each conversation as a tree: editing a prompt or
+    regenerating a reply adds a sibling branch. ``current_node`` is the last
+    message the user saw, so walking parents back from it gives that branch.
+    Without it, the first child is followed from the root.
+    """
     if not isinstance(mapping, dict) or not mapping:
         return []
 
-    root_id = _find_root_message(mapping)
-    if not root_id:
-        return []
-
     messages: List[Dict[str, str]] = []
-    visited = set()
-    current_id = root_id
-
-    while current_id and current_id not in visited:
-        visited.add(current_id)
-        node = mapping.get(current_id, {})
-        message = node.get("message", {})
-
-        if message and message.get("content"):
+    for node_id in _branch_ids(mapping, current_node):
+        message = mapping.get(node_id, {}).get("message") or {}
+        if message.get("content"):
             text = _extract_text_content(message.get("content"))
             if text.strip():
                 messages.append(
                     {
-                        "author": message.get("author", {}).get("role", "unknown"),
+                        "author": (message.get("author") or {}).get("role", "unknown"),
                         "content": text.strip(),
                     }
                 )
 
-        children = node.get("children", [])
-        current_id = children[0] if children else None
-
     return messages
 
 
+def _branch_ids(mapping: Dict, current_node: Optional[str]) -> List[str]:
+    if current_node in mapping:
+        path: List[str] = []
+        node_id: Optional[str] = current_node
+        while node_id in mapping and node_id not in path:
+            path.append(node_id)
+            node_id = mapping[node_id].get("parent")
+        return list(reversed(path))
+
+    path = []
+    node_id = _find_root_message(mapping)
+    while node_id and node_id not in path:
+        path.append(node_id)
+        children = mapping.get(node_id, {}).get("children") or []
+        node_id = children[0] if children else None
+    return path
+
+
+_PRIVATE_USE = "[\ue000-\uf8ff]"
+_TURN_REF = r"turn\d+(?:search|news)\d+"
+
+
 def clean_citation_artifacts(content: str) -> str:
-    """Remove broken inline citation artifacts emitted in some ChatGPT exports."""
-    cleaned = content
+    """Remove broken inline citation artifacts emitted in some ChatGPT exports.
+
+    Citations arrive as ``\ue200cite\ue202turn0search3\ue201`` or
+    ``\ue200navlist\ue202Title\ue202turn0news1\ue201``. The keyword must sit
+    inside the private-use markers, or directly before a reference, so the
+    word "cite" in ordinary prose is kept.
+    """
     cleaned = re.sub(
-        r"[\ue000-\uf8ff]*(?:cite|navlist)[\ue000-\uf8ff]*.*?turn\d+(?:search|news)\d+[\ue000-\uf8ff]*\.?",
+        rf"(?:{_PRIVATE_USE}+(?:cite|navlist){_PRIVATE_USE}.*?|(?:cite|navlist)(?={_TURN_REF})){_TURN_REF}{_PRIVATE_USE}*\.?",
         "",
-        cleaned,
+        content,
     )
-    cleaned = re.sub(r"turn\d+(?:search|news)\d+[\ue000-\uf8ff]*\.?", "", cleaned)
-    cleaned = re.sub(r"turn\d+(?:search|news)\d+\.?", "", cleaned)
-    cleaned = re.sub(r"[\ue000-\uf8ff]+", "", cleaned)
-    return cleaned
+    cleaned = re.sub(rf"{_TURN_REF}{_PRIVATE_USE}*\.?", "", cleaned)
+    return re.sub(rf"{_PRIVATE_USE}+", "", cleaned)
 
 
 def convert_conversation_to_markdown(conversation: Dict) -> str:
     """Convert a single ChatGPT conversation to Markdown."""
-    created = datetime.fromtimestamp(conversation.get("create_time", 0))
-    title = conversation.get("title", "Untitled Conversation")
-    conversation_id = conversation.get("id", "unknown")
-    messages = extract_messages(conversation.get("mapping", {}))
+    created_at = _create_time(conversation)
+    created = datetime.fromtimestamp(created_at).strftime("%Y-%m-%d %H:%M:%S") if created_at is not None else ""
+    title = clean_citation_artifacts(_title(conversation))
+    conversation_id = conversation.get("id") or "unknown"
+    messages = extract_messages(conversation.get("mapping"), conversation.get("current_node"))
 
     lines = [
         "---",
         f'title: "{_escape_yaml_string(title)}"',
         f'conversation_id: "{_escape_yaml_string(conversation_id)}"',
-        f'created: "{created.strftime("%Y-%m-%d %H:%M:%S")}"',
+        f'created: "{created}"',
         'source: "chatgpt-export-cli"',
         "tags:",
         "  - chatgpt",
@@ -86,14 +105,14 @@ def convert_conversation_to_markdown(conversation: Dict) -> str:
         lines.append(clean_citation_artifacts(message["content"]))
         lines.append("")
 
-    return clean_citation_artifacts("\n".join(lines))
+    return "\n".join(lines)
 
 
 def generate_filename(conversation: Dict, existing_filenames: Optional[Sequence[str]] = None) -> str:
     """Generate a stable, readable filename."""
     existing_filenames = existing_filenames or []
-    title = _clean_filename(conversation.get("title", "Untitled Conversation")) or "Conversation"
-    conversation_id = conversation.get("id", "unknown")
+    title = _clean_filename(_title(conversation)) or "Conversation"
+    conversation_id = conversation.get("id") or "unknown"
     filename = f"[{conversation_id}] {title}.md"
 
     counter = 2
@@ -139,31 +158,41 @@ def load_conversations(input_path: Path) -> List[Dict]:
 
 
 def process_conversations(conversations: Iterable[Dict], processed_ids: Optional[Set[str]] = None) -> Dict:
-    """Convert conversations into in-memory file records."""
+    """Convert conversations into in-memory file records.
+
+    A conversation that cannot be converted is counted in ``errors``, listed
+    in ``failures`` and skipped; the rest are still converted.
+    """
     processed_ids = set(processed_ids or set())
-    results = {"processed": 0, "skipped": 0, "errors": 0, "files": []}
+    results = {"processed": 0, "skipped": 0, "errors": 0, "files": [], "failures": []}
     used_filenames: List[str] = []
 
     valid = [conversation for conversation in conversations if isinstance(conversation, dict)]
-    for conversation in sorted(valid, key=lambda item: item.get("create_time", 0)):
+    for conversation in sorted(valid, key=lambda item: _create_time(item) or 0):
         conversation_id = conversation.get("id")
         if not conversation_id:
             results["errors"] += 1
+            results["failures"].append({"conversation_id": None, "error": "missing conversation id"})
             continue
 
         if conversation_id in processed_ids:
             results["skipped"] += 1
             continue
 
-        results["files"].append(
-            {
+        try:
+            record = {
                 "filename": generate_filename(conversation, used_filenames),
                 "content": convert_conversation_to_markdown(conversation),
-                "title": conversation.get("title", "Untitled"),
+                "title": _title(conversation),
                 "conversation_id": conversation_id,
             }
-        )
-        used_filenames.append(results["files"][-1]["filename"])
+        except Exception as exc:  # one malformed conversation must not stop the export
+            results["errors"] += 1
+            results["failures"].append({"conversation_id": conversation_id, "error": f"{type(exc).__name__}: {exc}"})
+            continue
+
+        results["files"].append(record)
+        used_filenames.append(record["filename"])
         processed_ids.add(conversation_id)
         results["processed"] += 1
 
@@ -179,6 +208,18 @@ def write_markdown_files(results: Dict, output_dir: Path) -> List[Path]:
         path.write_text(file_data["content"], encoding="utf-8")
         written.append(path)
     return written
+
+
+def _title(conversation: Dict) -> str:
+    title = conversation.get("title")
+    return str(title) if title else "Untitled Conversation"
+
+
+def _create_time(conversation: Dict) -> Optional[float]:
+    value = conversation.get("create_time")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
 
 
 def _find_root_message(mapping: Dict) -> Optional[str]:
