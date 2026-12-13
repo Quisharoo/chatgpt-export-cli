@@ -1,57 +1,28 @@
-# ChatGPT Export CLI Converter
+# chatgpt export cli
 
-Local-first CLI for converting ChatGPT exports into Markdown files.
+A Python command-line tool that turns a ChatGPT export into local Markdown notes, one per conversation.
 
-## Scope
+## use
 
-- Input: ChatGPT export ZIP or `conversations.json`
-- Output: one Markdown file per conversation
-- Goal: clean, predictable Markdown for Obsidian or other file-based workflows
+Needs Python 3.9 or later. There are no runtime dependencies.
 
-## Usage
-
-Install locally first:
-
-```bash
+```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -e .
-```
 
-Then run:
-
-```bash
 chatgpt-export ~/Downloads/chatgpt-export.zip --output ChatGPT
 ```
 
-```bash
-chatgpt-export conversations.json --output ChatGPT
-```
+The input is the export ZIP or the `conversations.json` inside it. With no input, it asks for the path. `--output` defaults to `ChatGPT`.
 
-If no input is provided, the CLI prompts for the export path.
+To run it without installing:
 
-You can also run it without installing:
-
-```bash
+```sh
 PYTHONPATH=src python3 -m chatgpt_export_cli_converter conversations.json --output ChatGPT
 ```
 
-## Behavior
-
-- sorts conversations oldest first
-- skips conversations already written to the output directory
-- uses filenames prefixed with the conversation ID for stable dedupe
-- filters broken inline citation artifacts from exported text
-- emits YAML frontmatter for Obsidian-friendly metadata
-- keeps output local on disk
-
-Example filename:
-
-```text
-[abc123] My Conversation Title.md
-```
-
-Example Markdown shape:
+Each conversation becomes `[<conversation id>] <title>.md`, with YAML frontmatter for Obsidian:
 
 ```md
 ---
@@ -74,11 +45,22 @@ Question here.
 Answer here.
 ```
 
-## Development
+Nothing leaves your machine. Broken inline citation markers from the export are removed.
 
-The tests use synthetic conversations. To check a real import failure without sharing your chat history, run the suite below with `-k empty_export_root`. The test writes a JSON export with a blank root message, runs the CLI and reads the resulting note to check both turns survived in order.
+## how it works
 
-```bash
-python3 -m pip install pytest
-PYTHONPATH=src python3 -m pytest -q
+The output folder is the only state. Every filename starts with the conversation id, so a rerun reads the ids already in the folder and skips them. You can export again later and only new conversations are written; notes you have edited are never overwritten.
+
+Each conversation is a tree of messages in the export. The tool starts at the root and follows the first child at each step, so for a conversation with edited or regenerated replies you get the first branch.
+
+## develop
+
+```sh
+python3 -m pip install -e . pytest && python3 -m pytest -q
 ```
+
+The tests use synthetic conversations, so no real chat history is needed.
+
+## license
+
+MIT, see [LICENSE](LICENSE).
