@@ -1,6 +1,6 @@
-# chatgpt-export
+# chatgpt export cli
 
-Convert a ChatGPT export into one Markdown file per conversation.
+A Python command-line tool that turns a ChatGPT export into local Markdown notes, one per conversation.
 
 ## Run
 
@@ -26,3 +26,7 @@ Use the same virtual environment.
 python3 -m pip install pytest
 python3 -m pytest -q
 ```
+
+## license
+
+MIT, see [LICENSE](LICENSE).
